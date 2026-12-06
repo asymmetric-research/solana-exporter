@@ -40,6 +40,11 @@ Cluster average block size can be inferred by dividing total network transaction
 The exporter exports metrics regarding total priority fee revenue and inflation reward revenue earned by the 
 monitored validators.
 
+Fee rewards are counted under the leader's nodekey whether the block revenue is paid to the identity or, with a
+[SIMD-0232](https://github.com/solana-foundation/solana-improvement-documents/blob/main/proposals/0232-custom-commission-collector.md)
+block revenue collector, to the vote account. A fee reward paid to any other account is logged as an error and not
+counted.
+
 #### Skip Rate
 
 The exporter does not directly export skip rate, as this needs to be defined as an average over a desired timeframe. 

@@ -454,18 +454,19 @@ func (c *SlotWatcher) fetchAndEmitSingleBlockInfo(
 
 	foundFeeReward := false
 	for _, reward := range block.Rewards {
-		if strings.ToLower(reward.RewardType) == "fee" {
-			// make sure we haven't made a logic issue or something:
-			assertf(
-				reward.Pubkey == nodekey,
-				"fetching fee reward for %v but got fee reward for %v",
-				nodekey,
-				reward.Pubkey,
-			)
-			amount := float64(reward.Lamports) / rpc.LamportsInSol
-			c.FeeRewardsMetric.WithLabelValues(nodekey, toString(epoch)).Add(amount)
-			foundFeeReward = true
+		if strings.ToLower(reward.RewardType) != "fee" {
+			continue
 		}
+		foundFeeReward = true
+		if !c.isFeeRewardRecipient(nodekey, reward.Pubkey) {
+			c.logger.Errorf(
+				"Fee reward for slot %d led by %v was paid to unexpected account %v, not counting it",
+				slot, nodekey, reward.Pubkey,
+			)
+			continue
+		}
+		amount := float64(reward.Lamports) / rpc.LamportsInSol
+		c.FeeRewardsMetric.WithLabelValues(nodekey, toString(epoch)).Add(amount)
 	}
 
 	if !foundFeeReward {
@@ -484,6 +485,17 @@ func (c *SlotWatcher) fetchAndEmitSingleBlockInfo(
 		c.BlockSizeMetric.WithLabelValues(nodekey, TransactionTypeNonVote).Set(float64(nonVoteCount))
 	}
 	return nil
+}
+
+// isFeeRewardRecipient reports whether a block's fee reward paid to recipient belongs to the leader nodekey. Since
+// SIMD-0232 a validator can collect its block revenue in its vote account instead of its identity, so the fee reward
+// may be paid to either.
+func (c *SlotWatcher) isFeeRewardRecipient(nodekey, recipient string) bool {
+	if recipient == nodekey {
+		return true
+	}
+	i := slices.Index(c.config.Nodekeys, nodekey)
+	return i >= 0 && i < len(c.config.Votekeys) && recipient == c.config.Votekeys[i]
 }
 
 // fetchAndEmitInflationRewards fetches and emits the inflation rewards for the configured inflationRewardAddresses

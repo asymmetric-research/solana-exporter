@@ -43,7 +43,9 @@ type (
 	}
 
 	MockBlockInfo struct {
-		Fee          int
+		Fee int
+		// FeeRecipient is the account the fee reward is paid to. It defaults to the slot leader.
+		FeeRecipient string
 		Transactions [][]string
 	}
 
@@ -62,6 +64,14 @@ type (
 		BlsPubkey  string
 	}
 )
+
+// feeRecipient returns the account the block's fee reward is paid to.
+func (i MockSlotInfo) feeRecipient() string {
+	if i.Block.FeeRecipient != "" {
+		return i.Block.FeeRecipient
+	}
+	return i.Leader
+}
 
 // MockConfig holds the canned responses for a MockServer. All fields are optional; the zero value yields a server that
 // only serves the built-in method defaults. Populate only the fields a test needs.
@@ -228,7 +238,7 @@ func (s *MockServer) getResult(method string, params ...any) (any, *Error) {
 		if rewardsIncluded {
 			rewards = append(
 				rewards,
-				map[string]any{"pubkey": slotInfo.Leader, "lamports": slotInfo.Block.Fee, "rewardType": "fee"},
+				map[string]any{"pubkey": slotInfo.feeRecipient(), "lamports": slotInfo.Block.Fee, "rewardType": "fee"},
 			)
 		}
 		return map[string]any{"rewards": rewards, "transactions": transactions}, nil
