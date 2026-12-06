@@ -348,3 +348,33 @@ func TestSlotWatcher_checkValidSlotRange(t *testing.T) {
 		})
 	}
 }
+
+func TestSlotWatcher_fetchAndEmitSingleBlockInfo_FeeRecipient(t *testing.T) {
+	tests := []struct {
+		name         string
+		feeRecipient string
+		expected     float64
+	}{
+		{name: "paid to identity", feeRecipient: "aaa", expected: 10},
+		{name: "paid to vote account", feeRecipient: "AAA", expected: 10},
+		{name: "paid to another validator's vote account", feeRecipient: "BBB", expected: 0},
+		{name: "paid to an unknown account", feeRecipient: "zzz", expected: 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, client := rpc.NewMockClient(t, rpc.MockConfig{
+				SlotInfos: map[int]rpc.MockSlotInfo{
+					7: {Leader: "aaa", Block: &rpc.MockBlockInfo{Fee: 10 * rpc.LamportsInSol, FeeRecipient: tt.feeRecipient}},
+				},
+			})
+			watcher := NewSlotWatcher(client, &ExporterConfig{
+				Nodekeys: []string{"aaa", "bbb"},
+				Votekeys: []string{"AAA", "BBB"},
+			})
+
+			err := watcher.fetchAndEmitSingleBlockInfo(t.Context(), "aaa", 1, 7)
+			require.NoError(t, err)
+			assert.Equal(t, tt.expected, testutil.ToFloat64(watcher.FeeRewardsMetric.WithLabelValues("aaa", "1")))
+		})
+	}
+}
