@@ -3,11 +3,15 @@ package rpc
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"slices"
+	"syscall"
 	"time"
 
 	"github.com/asymmetric-research/solana-exporter/pkg/slog"
@@ -94,13 +98,31 @@ func getResponse[T any](
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, client.RPCURL, bytes.NewBuffer(buffer))
 	if err != nil {
-		logger.Fatalf("failed to create request: %v", err)
+		return fmt.Errorf("invalid RPC URL for %s", method)
 	}
 	req.Header.Set("Content-Type", "application/json")
 
 	resp, err := client.HTTPClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("%s rpc call failed: %w", method, err)
+		// Transport errors can include the entire URL, including credentials.
+		if ctx.Err() != nil {
+			return fmt.Errorf("%s rpc call failed: %w", method, ctx.Err())
+		}
+		var dns *net.DNSError
+		var cert *tls.CertificateVerificationError
+		var network net.Error
+		switch {
+		case errors.As(err, &dns):
+			return fmt.Errorf("%s rpc call failed: DNS lookup failed", method)
+		case errors.As(err, &cert):
+			return fmt.Errorf("%s rpc call failed: TLS certificate verification failed", method)
+		case errors.Is(err, syscall.ECONNREFUSED):
+			return fmt.Errorf("%s rpc call failed: %w", method, syscall.ECONNREFUSED)
+		case errors.As(err, &network) && network.Timeout():
+			return fmt.Errorf("%s rpc call failed: timeout", method)
+		default:
+			return fmt.Errorf("%s rpc call failed: transport error", method)
+		}
 	}
 	defer func() { _ = resp.Body.Close() }()
 

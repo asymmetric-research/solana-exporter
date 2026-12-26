@@ -5,6 +5,9 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"net/url"
+	"os"
+	"strings"
 	"time"
 
 	"github.com/asymmetric-research/solana-exporter/pkg/rpc"
@@ -91,11 +94,14 @@ func NewExporterConfig(
 	activeIdentity string,
 	epochCleanupTime time.Duration,
 ) (*ExporterConfig, error) {
+	endpoint, err := url.Parse(rpcURL)
+	if err != nil || endpoint.Hostname() == "" || (endpoint.Scheme != "http" && endpoint.Scheme != "https") {
+		return nil, errors.New("invalid RPC URL: expected an HTTP or HTTPS endpoint")
+	}
 	logger := slog.Get()
 	logger.Infow(
 		"Setting up export config with ",
 		"httpTimeout", httpTimeout.Seconds(),
-		"rpcURL", rpcURL,
 		"listenAddress", listenAddress,
 		"nodekeys", nodekeys,
 		"votekeys", votekeys,
@@ -147,6 +153,18 @@ func NewExporterConfig(
 	}
 
 	return &config, nil
+}
+
+func readRPCURL(path string) (string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("read RPC URL file: %w", err)
+	}
+	endpoint := strings.TrimSpace(string(data))
+	if endpoint == "" || strings.ContainsAny(endpoint, "\r\n") {
+		return "", errors.New("RPC URL file must contain one URL")
+	}
+	return endpoint, nil
 }
 
 func NewExporterConfigFromCLI(ctx context.Context) (*ExporterConfig, error) {
@@ -250,7 +268,32 @@ func NewExporterConfigFromCLI(ctx context.Context) (*ExporterConfig, error) {
 		"Validator identity public key that determines if the node is considered active in the "+
 			"'solana_node_is_active' metric.",
 	)
+	rpcFile := flag.String("rpc-url-file", "", "Read the RPC URL from a file instead of -rpc-url.")
 	flag.Parse()
+	var explicitURL, explicitFile bool
+	flag.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "rpc-url":
+			explicitURL = true
+		case "rpc-url-file":
+			explicitFile = true
+		}
+	})
+	source := "default"
+	if explicitFile {
+		if explicitURL {
+			return nil, errors.New("use only one of -rpc-url and -rpc-url-file")
+		}
+		endpoint, err := readRPCURL(*rpcFile)
+		if err != nil {
+			return nil, err
+		}
+		rpcURL = endpoint
+		source = "file"
+	} else if explicitURL {
+		source = "flag"
+	}
+	slog.Get().Infow("Configured RPC endpoint", "source", source)
 
 	config, err := NewExporterConfig(
 		ctx,
