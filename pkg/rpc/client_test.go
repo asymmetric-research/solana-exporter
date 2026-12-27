@@ -1,7 +1,12 @@
 package rpc
 
 import (
+	"crypto/tls"
+	"net"
+	"net/http"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -488,4 +493,36 @@ func TestClient_GetIdentity(t *testing.T) {
 	identity, err := client.GetIdentity(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, "random2r1F4iWqVcb8M1DbAjQuFpebkQuW2DJtestkey", identity)
+}
+
+func TestRPCURLNotInError(t *testing.T) {
+	for _, endpoint := range []string{"http://%secret", "unsupported://host/secret?key=secret"} {
+		client := NewRPCClient(endpoint, time.Second)
+		_, err := client.GetHealth(t.Context())
+		require.Error(t, err)
+		require.NotContains(t, err.Error(), "secret")
+	}
+}
+
+type failingTransport struct{ err error }
+
+func (f failingTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, f.err
+}
+
+func TestRPCTransportErrors(t *testing.T) {
+	for _, tc := range []struct {
+		cause error
+		want  string
+	}{
+		{&net.DNSError{Name: "secret", Err: "secret"}, "DNS lookup failed"},
+		{&tls.CertificateVerificationError{Err: syscall.EINVAL}, "TLS certificate verification failed"},
+		{syscall.ECONNREFUSED, "connection refused"},
+	} {
+		client := NewRPCClient("https://example.org/secret?key=secret", time.Second)
+		client.HTTPClient.Transport = failingTransport{tc.cause}
+		_, err := client.GetHealth(t.Context())
+		require.ErrorContains(t, err, tc.want)
+		require.NotContains(t, err.Error(), "secret")
+	}
 }
